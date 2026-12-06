@@ -1,57 +1,201 @@
 # Sprite Companion
 
-A reusable animated character with optional chat. The demo includes Mochi, an original pixel sprite with idle, thinking, talking and celebration animations.
+An animated AI companion you can put on your own website. It runs a local AI with [Ollama](https://ollama.com), so it needs no AI API key, and it keeps learning from answers you approve. It comes with Mochi, an original pixel sprite with idle, thinking, talking and celebration animations, and you can swap in your own character.
 
 ![Mochi sprite preview showing idle, thinking, talking and celebration](docs/mochi-preview.gif)
 
-The web demo uses vanilla JavaScript and Node.js 20.12 or newer. It has no npm dependencies. The sprite renderer can run on a static site, and the chat API can be reused by a website, desktop app or game.
+It is plain JavaScript with no npm dependencies. You need either Docker, or Node.js 20.12+ with Ollama.
 
-## Run the demo
+**Contents:** [Try it](#1-try-it-on-your-computer) · [Put it on your server](#2-put-it-on-your-server) · [Add it to your website](#3-add-it-to-your-website) · [Make your own sprite](#4-make-your-own-sprite) · [Give it your character's personality](#5-give-it-your-characters-personality) · [Teach it](#6-teach-it) · [Troubleshooting](#troubleshooting)
 
-From the folder containing this README:
+## 1. Try it on your computer
 
 ```bash
-npm start
+git clone https://github.com/fizlaw96/sprite-companion.git
+cd sprite-companion
+cp .env.example .env
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000). Use the animation buttons to preview Mochi. Send a message with the Send button or Ctrl/Command + Enter. With no AI configuration, the chat returns a fallback message.
+Open `.env` and set `ADMIN_TOKEN` to a long random string, for example the output of `openssl rand -hex 24`.
 
-## Enable AI with Ollama
+**With Docker** (easiest):
 
-1. [Install Ollama](https://ollama.com/download) and launch it. If you installed just the CLI and the service is stopped, run `ollama serve` in a separate terminal.
-2. Download the local model, copy the sample settings and restart the demo.
+```bash
+docker compose up -d
+```
+
+The first start downloads the AI model (about 2.5 GB), so it takes a few minutes. Follow it with `docker compose logs -f ollama-pull`.
+
+**Without Docker:** [install Ollama](https://ollama.com/download), then:
 
 ```bash
 ollama pull qwen3:4b
-cp .env.example .env
 npm start
 ```
 
-Local inference with Ollama has no per-token API charge. The model runs on your hardware after download, so model size, storage, RAM and response time still matter. The project defaults to `qwen3:4b`. To try the lighter `qwen3:1.7b`, pull it, set `AI_MODEL=qwen3:1.7b` in `.env`, and restart. Hosted providers may have separate fees, quotas and data policies. See the [Ollama local FAQ](https://docs.ollama.com/faq) and [Qwen3 model tags](https://ollama.com/library/qwen3).
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and say hi. With `AI_PROVIDER=off` in `.env`, it runs without the AI and only uses answers you approved.
 
-## Use a different provider
+On a Mac, Docker's Ollama can only use the CPU. For faster replies, install Ollama natively and add `AI_BASE_URL=http://host.docker.internal:11434` to `.env`.
 
-| Mode | Settings |
+## 2. Put it on your server
+
+You need a VPS or server that can run Docker. Shared hosting that only serves static files can show the sprite but cannot run the chat. A 4 GB RAM server can run `qwen3:4b` on the CPU. To make replies faster, use `AI_MODEL=qwen3:1.7b` in `.env`.
+
+1. Install Docker on the server, then clone the repo and fill in `.env` as in step 1.
+2. Run `docker compose up -d`. The companion now listens on `127.0.0.1:3000`, on the server only.
+3. Make it reachable from your website through your web server (step 3).
+
+Models and everything the companion learns are kept in Docker volumes (`ollama` and `brain`), so they survive restarts and updates. To update later:
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+## 3. Add it to your website
+
+The browser must talk to the companion through your own domain, so your web server forwards a path such as `/companion/` to it.
+
+**nginx**: add this inside your site's `server { … }` block, then run `sudo nginx -t && sudo systemctl reload nginx`:
+
+```nginx
+location /companion/ {
+    proxy_pass http://127.0.0.1:3000/;
+    proxy_read_timeout 180s;  # the first reply can be slow while the model loads
+}
+```
+
+**Caddy**: add this inside your site block:
+
+```caddy
+handle_path /companion/* {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+Check it: `https://your-site.com/companion/` should show the demo page.
+
+Then paste this snippet before `</body>` on any page where the companion should appear:
+
+```html
+<div id="companion" style="position: fixed; right: 1rem; bottom: 1rem; width: 240px; padding: .75rem;
+     font: 14px system-ui, sans-serif; background: #fff; border: 1px solid #ccc; border-radius: 12px; z-index: 1000">
+  <div id="companion-sprite" style="width: 96px; margin: auto" aria-hidden="true"></div>
+  <p id="companion-reply" role="status" aria-live="polite"></p>
+  <form id="companion-form">
+    <label for="companion-message">Ask me anything</label>
+    <input id="companion-message" maxlength="1000" required style="width: 100%; box-sizing: border-box">
+    <button type="submit">Send</button>
+  </form>
+</div>
+<script type="module">
+  import { mountSprite } from '/companion/sprite.js';
+
+  const sprite = await mountSprite(document.querySelector('#companion-sprite'), '/companion/sprites/mochi.json');
+  const form = document.querySelector('#companion-form');
+  const input = document.querySelector('#companion-message');
+  const reply = document.querySelector('#companion-reply');
+  const history = [];
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const question = { role: 'user', content: input.value.trim() };
+    if (!question.content) return;
+    input.value = '';
+    reply.textContent = '…';
+    sprite.play('thinking');
+    try {
+      const response = await fetch('/companion/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [...history, question] }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      reply.textContent = result.reply;
+      if (result.source === 'fallback') return sprite.play('idle');
+      history.push(question, { role: 'assistant', content: result.reply });
+      history.splice(0, history.length - 10);  // the API accepts up to 5 earlier exchanges
+      sprite.play('talking');
+      setTimeout(() => sprite.play('idle'), 1300);
+    } catch {
+      reply.textContent = 'Sorry, I could not answer just now.';
+      sprite.play('idle');
+    }
+  });
+</script>
+```
+
+Change the style to fit your site. To use your own character, change `/companion/sprites/mochi.json` to your manifest (step 4). To add 👍/👎 buttons, which help it learn faster, copy `addRating` from [public/demo.js](public/demo.js) and call it with `result.id` after each reply.
+
+Using React, Vue or Next.js? Call `mountSprite` after the element exists, for example in `useEffect`, and call `sprite.destroy()` when the component unmounts. See the [integration guide](docs/integration.md) for the full API.
+
+## 4. Make your own sprite
+
+You need one transparent PNG per animation, laid out as a grid of frames.
+
+1. **Draw the character.** Any editor that exports PNG with transparency works, for example [Aseprite](https://www.aseprite.org), [LibreSprite](https://libresprite.github.io) or [Piskel](https://www.piskelapp.com) (free, in the browser). Pick one frame size and keep it for every animation, for example 32 × 32 or 64 × 64 pixels for pixel art, or 256 × 256 for drawn art.
+2. **Animate the clips.** You need `idle` at minimum. The companion also uses `thinking` while it waits for the AI and `talking` after a reply. Missing clips fall back to `idle`, so a single still image is enough to start. Keep the feet on the same line in every frame, or the character will jump.
+3. **Export each clip as a sprite sheet.** Frames are packed left to right, then top to bottom, in equal cells with no gaps or margins. Four 32 × 32 frames in one row make a 128 × 32 image. Use a short name with no spaces, for example `fox-idle.png`.
+4. **Copy the files** into `public/sprites/`, for example `public/sprites/fox-idle.png`.
+5. **Write a manifest**, for example `public/sprites/fox.json`:
+
+   ```json
+   {
+     "name": "Fox",
+     "pixelArt": true,
+     "animations": {
+       "idle":     { "file": "fox-idle.png",     "columns": 4, "rows": 1, "frames": 4, "width": 32, "height": 32, "fps": 4 },
+       "thinking": { "file": "fox-thinking.png", "columns": 4, "rows": 1, "frames": 4, "width": 32, "height": 32, "fps": 5 },
+       "talking":  { "file": "fox-talking.png",  "columns": 4, "rows": 1, "frames": 4, "width": 32, "height": 32, "fps": 8 }
+     }
+   }
+   ```
+
+   `columns` × `width` must equal the image width, and `rows` × `height` the image height. Set `pixelArt` to `true` for pixel art so it stays crisp when enlarged. All fields are listed in the [sprite guide](docs/sprites.md).
+6. **Preview it.** In [public/index.html](public/index.html), set `data-manifest="./sprites/fox.json"` and open the demo. Use the buttons to check each animation.
+7. **Use it on your site.** In the snippet, change the manifest path to `/companion/sprites/fox.json`. With Docker, run `docker compose up -d --build` so the new files are copied into the container.
+
+## 5. Give it your character's personality
+
+Edit [src/profile.js](src/profile.js):
+
+| Field | What to write |
 | --- | --- |
-| Local Ollama | `AI_PROVIDER=ollama`, `AI_MODEL=qwen3:4b`. The default base URL is `http://127.0.0.1:11434`. |
-| OpenAI-compatible chat API | `AI_PROVIDER=openai-compatible`, `AI_BASE_URL` including the provider’s API prefix, typically `/v1`, and `AI_MODEL` set to the provider’s model ID. Add `AI_API_KEY` if required. |
-| Animations and fallback chat | `AI_PROVIDER=off` or start without an `.env`. |
+| `name` | The character's name. Use the same name as the manifest. |
+| `purpose` | What it helps visitors with, for example "Help visitors find products and answer questions about delivery." |
+| `personality` | How it talks. The default tells it to answer in the visitor's language. |
+| `facts` | Facts about your site that it should know, such as opening hours, prices and links. It only knows what you write here and what you approve in step 6. |
+| `fallback` | What it says when the AI is not available. |
 
-For a service that uses a different protocol, add a provider in [src/chat.js](src/chat.js) and keep the response shape `{ reply, source }`. Keep provider keys in server settings. See the [integration guide](docs/integration.md) for the full API and deployment notes.
+Then restart: `docker compose up -d --build`, or stop `npm start` and run it again.
 
-## Use your own character
+## 6. Teach it
 
-1. Export your character as transparent PNG or WebP. A single image works with a one-frame `idle` clip.
-2. Put the image files under `public/sprites/` and copy [mochi.json](public/sprites/mochi.json) as a starting point.
-3. Set `data-manifest` in [public/index.html](public/index.html) to your manifest. Edit [src/profile.js](src/profile.js) for the name the AI uses, its personality, its role and any facts it needs.
+Nothing it learns reaches visitors until you approve it:
 
-The same sprite can work across AI providers, and the same chat can work with different sprites. See the [sprite guide](docs/sprites.md) for grid sizing and optional animations.
+1. Every reply is saved with an id, and visitors can rate it 👍 or 👎.
+2. A 👍 offers the reply as a suggested answer. A 👎, or a question the AI could not answer, becomes a suggestion for you to write.
+3. Open `/companion/admin.html` on your site (or `/admin.html` locally), enter your `ADMIN_TOKEN`, then edit the answer and choose **Approve** or **Reject**. You can also add your own questions and answers there.
+4. When a visitor asks something close to an approved question, it answers straight from what it learned, even when the AI is down. For looser matches, the approved answers are given to the AI as context.
 
-## Tests
+The server keeps the latest 2,000 questions and replies so it can learn. Tell your visitors in your privacy notice. To forget everything, run `docker compose down` and then `docker volume rm sprite-companion_brain`. Without Docker, delete `data/brain.json`.
 
-Run `npm test` for the sprite and chat checks. GitHub Actions runs the same checks on Node.js 20 and 22.
+## Troubleshooting
 
-Your personal `.env` stays on your machine and is ignored by Git. Commit `.env.example` instead.
+| Symptom | Check |
+| --- | --- |
+| The sprite does not show | Open the manifest URL (`/companion/sprites/…json`) in the browser. Check the image names and that `columns` × `width` matches the image size. |
+| It always gives the fallback reply | Run `docker compose logs companion`. If the model is still downloading, check `docker compose logs ollama-pull`. |
+| The first reply times out | The model is loading. Wait and try again, set `AI_TIMEOUT_MS=180000` in `.env`, or use the smaller `qwen3:1.7b`. |
+| `/companion/` returns 502 | The companion is not running. Check with `docker compose ps`. |
+| The admin page says "Admin token required" | The token does not match `ADMIN_TOKEN` in `.env`. After changing `.env`, run `docker compose up -d` again (a plain restart keeps the old value). |
+
+Before opening the server to the public, serve it over HTTPS and add rate limits in your web server. The [integration guide](docs/integration.md) has API details and hosting notes.
+
+## Development
+
+Run `npm test` for the sprite, chat and learning checks. `.env` and `data/` stay on your machine and are ignored by Git.
 
 ## License
 
