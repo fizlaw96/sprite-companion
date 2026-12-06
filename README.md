@@ -6,6 +6,67 @@ An animated AI companion you can put on your own website. It runs a local AI wit
 
 It is plain JavaScript with no npm dependencies. You need either Docker, or Node.js 20.12+ with Ollama.
 
+## Two ways to set it up
+
+| | Best for | How |
+| --- | --- | --- |
+| **A. With an AI assistant (recommended)** | Anyone, even if you have never used Docker or nginx | Paste the prompts below into an AI tool that can work on your computer |
+| **B. Manually** | People who prefer to type each command themselves | Follow steps [1](#1-try-it-on-your-computer)–[6](#6-teach-it) |
+
+### A. Let an AI assistant do it
+
+Use an AI tool that can **read files and run commands on your computer**, such as [Claude Code](https://claude.com/claude-code), [OpenAI Codex](https://openai.com/codex) or a similar coding agent. A chat-only window such as claude.ai or chatgpt.com in the browser cannot run the commands for you, so it can only explain them.
+
+1. Clone the repo (or download the ZIP and unzip it):
+
+   ```bash
+   git clone https://github.com/fizlaw96/sprite-companion.git
+   cd sprite-companion
+   ```
+
+2. Open the `sprite-companion` folder in your AI tool, for example run `claude` in that folder.
+3. Paste the prompts below one at a time. Fill in the parts in `[brackets]` first.
+4. Read each command before you allow it. The AI should ask before installing software or changing your web server.
+
+**Prompt 1: run it on my computer**
+
+```text
+Read README.md in this folder. Set up Sprite Companion on my computer, following section 1 of the README.
+- Check whether Docker is installed and running. If it is, use Docker. If not, tell me and ask whether to install Docker or use Node.js with Ollama instead.
+- Create .env from .env.example and set ADMIN_TOKEN to a random value. Do not show the token in the chat; tell me which file it is in.
+- Start it, wait until the AI model has finished downloading, then send one test message to http://127.0.0.1:3000/api/chat and show me the reply.
+- If anything fails, use the Troubleshooting table in the README before trying something else.
+```
+
+**Prompt 2: give it my own character** (skip this to keep Mochi)
+
+```text
+Follow sections 4 and 5 of README.md to replace Mochi with my own character.
+- My character is called [name]. It helps visitors with [what it should help with], and talks in a [friendly / formal / playful] way.
+- Facts it should know: [opening hours, prices, links, anything visitors ask about].
+- My sprite images are in [folder path]. Each frame is [width] × [height] pixels. [Describe which file is idle, thinking and talking.]
+  If I have no sprite yet, keep Mochi's images and only change the name and personality.
+- Measure each image to work out columns, rows and frames, and write the manifest. Do not guess the sizes.
+- Point public/index.html at the new manifest, restart, and tell me when I can preview it in the browser.
+```
+
+**Prompt 3: put it on my website**
+
+```text
+Follow sections 2 and 3 of README.md to add the companion to my website.
+- My website is [https://my-site.com]. It runs on [a VPS with nginx / a VPS with Caddy / I don't know].
+- I connect to the server with [ssh user@server-ip / I don't know].
+- The page(s) where the companion should appear: [file path or template, e.g. resources/views/layouts/app.blade.php].
+Before changing the server, show me the plan and wait for my OK. Back up any web server config before you edit it, and test it (for example nginx -t) before reloading.
+At the end, open https://[my-site.com]/companion/ to check it works, and tell me how to open the admin page.
+```
+
+If your website is on shared hosting or a website builder (for example Wix or Squarespace) with no server access, the AI will tell you the chat cannot run there. You need a small VPS for the companion (see [step 2](#2-put-it-on-your-server)).
+
+### B. Do it manually
+
+Follow the steps below.
+
 **Contents:** [Try it](#1-try-it-on-your-computer) · [Put it on your server](#2-put-it-on-your-server) · [Add it to your website](#3-add-it-to-your-website) · [Make your own sprite](#4-make-your-own-sprite) · [Give it your character's personality](#5-give-it-your-characters-personality) · [Teach it](#6-teach-it) · [Troubleshooting](#troubleshooting)
 
 ## 1. Try it on your computer
