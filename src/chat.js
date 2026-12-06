@@ -1,29 +1,27 @@
+import { MATCH } from './brain.js';
 import { profile } from './profile.js';
 
 export function readConfig(env) {
     const provider = env.AI_PROVIDER || 'off';
-    if (!['off', 'ollama', 'openai-compatible'].includes(provider)) {
-        throw new Error('AI_PROVIDER must be off, ollama, or openai-compatible.');
+    if (!['off', 'ollama'].includes(provider)) {
+        throw new Error('AI_PROVIDER must be off or ollama.');
     }
 
-    const model = env.AI_MODEL || (provider === 'ollama' ? 'qwen3:4b' : '');
-    const baseUrl = env.AI_BASE_URL || (provider === 'ollama' ? 'http://127.0.0.1:11434' : '');
+    const model = env.AI_MODEL || 'qwen3:4b';
+    const baseUrl = env.AI_BASE_URL || 'http://127.0.0.1:11434';
     const timeout = Number(env.AI_TIMEOUT_MS || 60_000);
     if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 300_000) {
         throw new Error('AI_TIMEOUT_MS must be between 1 and 300000.');
     }
 
     if (provider !== 'off') {
-        if (!model || !baseUrl) {
-            throw new Error('Set AI_MODEL and AI_BASE_URL for the selected provider.');
-        }
         const url = new URL(baseUrl);
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
             throw new Error('AI_BASE_URL must be an HTTP(S) base URL without credentials, a query or a fragment.');
         }
     }
 
-    return { provider, model, baseUrl: baseUrl.replace(/\/+$/, ''), timeout, apiKey: env.AI_API_KEY };
+    return { provider, model, baseUrl: baseUrl.replace(/\/+$/, ''), timeout };
 }
 
 export function normalizeMessages(input) {
@@ -42,49 +40,59 @@ export function normalizeMessages(input) {
     return messages;
 }
 
-export function createChat(config, { fetcher = fetch, onError = () => {} } = {}) {
-    return async (messages) => {
-        const fallback = { reply: profile.fallback, source: 'fallback' };
-        if (config.provider === 'off') return fallback;
+export function createChat(config, { fetcher = fetch, onError = () => {}, brain } = {}) {
+    async function answer(messages, learned) {
+        if (learned[0]?.score >= MATCH) {
+            await brain.used([learned[0].item]);
+            return { reply: learned[0].item.answer, source: 'knowledge' };
+        }
+        if (config.provider === 'off') return null;
 
         const system = [
             `You are ${profile.name}.`,
             profile.purpose,
             profile.personality,
             `Reference facts: ${profile.facts}`,
+            ...(learned.length ? [
+                'Answers the team approved for similar questions. Prefer them when they fit:',
+                JSON.stringify(learned.map(({ item }) => ({ question: item.question, answer: item.answer }))),
+            ] : []),
             'Be honest about uncertainty. Return a short plain-text reply.',
         ].join('\n');
-        const body = {
-            model: config.model,
-            stream: false,
-            messages: [{ role: 'system', content: system }, ...messages],
-        };
-        const local = config.provider === 'ollama';
-        const endpoint = local ? '/api/chat' : '/chat/completions';
-        if (local) {
-            body.think = false;
-            body.options = { num_predict: 250 };
-        }
 
         try {
-            const response = await fetcher(config.baseUrl + endpoint, {
+            const response = await fetcher(`${config.baseUrl}/api/chat`, {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    ...(config.apiKey && { Authorization: `Bearer ${config.apiKey}` }),
-                },
-                body: JSON.stringify(body),
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    model: config.model,
+                    stream: false,
+                    think: false,
+                    keep_alive: '30m',
+                    options: { num_predict: 250 },
+                    messages: [{ role: 'system', content: system }, ...messages],
+                }),
                 signal: AbortSignal.timeout(config.timeout),
                 redirect: 'error',
             });
-            if (!response.ok) throw new Error(`Provider HTTP ${response.status}`);
-            const data = await response.json();
-            const reply = local ? data?.message?.content : data?.choices?.[0]?.message?.content;
-            if (typeof reply !== 'string' || !reply.trim()) throw new Error('Provider returned an empty reply');
-            return { reply: reply.trim().slice(0, 2000), source: config.provider };
+            if (!response.ok) throw new Error(`Ollama HTTP ${response.status}`);
+            const reply = (await response.json())?.message?.content;
+            if (typeof reply !== 'string' || !reply.trim()) throw new Error('Ollama returned an empty reply');
+            if (learned.length) await brain.used(learned.map(({ item }) => item));
+            return { reply: reply.trim().slice(0, 2000), source: 'ollama' };
         } catch (error) {
             onError(error);
-            return fallback;
+            return null;
         }
+    }
+
+    return async (messages) => {
+        const question = messages.at(-1).content;
+        const result = await answer(messages, brain?.relevant(question) ?? []);
+        if (!result) {
+            await brain?.suggest(question); // so the admin can teach it the answer
+            return { reply: profile.fallback, source: 'fallback' };
+        }
+        return brain ? { ...result, id: await brain.remember(question, result.reply, result.source) } : result;
     };
 }

@@ -1,7 +1,7 @@
 {
   "name": "sprite-companion",
   "version": "0.1.0",
-  "description": "A reusable sprite companion with optional local or hosted AI chat.",
+  "description": "A reusable sprite companion with a self-learning local AI chat (no API key).",
   "keywords": ["sprite", "animation", "mascot", "ollama", "chat"],
   "license": "MIT",
   "private": true,

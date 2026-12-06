@@ -27,6 +27,26 @@ document.querySelectorAll('[data-pose]').forEach((button) => {
     button.addEventListener('click', () => showPose(button.dataset.pose));
 });
 
+function addRating(item, id) {
+    const buttons = [[1, '👍', 'Helpful'], [-1, '👎', 'Not helpful']].map(([rating, icon, label]) => {
+        const button = document.createElement('button');
+        Object.assign(button, { type: 'button', textContent: icon, className: 'rate' });
+        button.setAttribute('aria-label', label);
+        button.addEventListener('click', async () => {
+            buttons.forEach((other) => { other.disabled = true; });
+            const response = await fetch('./api/rate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id, rating }),
+            }).catch(() => null);
+            status.textContent = response?.ok ? 'Thanks, that helps it learn.' : 'Could not save the rating.';
+            buttons.forEach((other) => { other.disabled = response?.ok ?? false; });
+        });
+        return button;
+    });
+    item.append(...buttons);
+}
+
 function addMessage(speaker, content) {
     const item = document.createElement('li');
     const label = document.createElement('strong');
@@ -36,6 +56,7 @@ function addMessage(speaker, content) {
     item.append(label, text);
     history.append(item);
     history.scrollTop = history.scrollHeight;
+    return item;
 }
 
 input.addEventListener('keydown', (event) => {
@@ -66,7 +87,8 @@ form.addEventListener('submit', async (event) => {
         const result = await response.json();
         if (!response.ok || typeof result.reply !== 'string') throw new Error('Chat request failed.');
 
-        addMessage(name.textContent, result.reply);
+        const item = addMessage(name.textContent, result.reply);
+        if (result.id) addRating(item, result.id);
         if (result.source === 'fallback') {
             showPose('idle');
         } else {

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
+import { openBrain } from '../src/brain.js';
 import { createChat, normalizeMessages, readConfig } from '../src/chat.js';
 import { createHandler } from '../src/server.js';
 import { mountSprite } from '../public/sprite.js';
@@ -10,6 +13,7 @@ const messages = [{ role: 'user', content: 'Hai' }];
 
 test('configuration rejects unknown providers, embedded credentials and invalid timeouts', () => {
     assert.throws(() => readConfig({ AI_PROVIDER: 'other' }), /AI_PROVIDER/);
+    assert.throws(() => readConfig({ AI_PROVIDER: 'openai-compatible' }), /AI_PROVIDER/);
     assert.throws(() => readConfig({
         AI_PROVIDER: 'ollama', AI_BASE_URL: 'https://user:password@example.test',
     }), /without credentials/);
@@ -46,21 +50,6 @@ test('Ollama uses native chat and returns a reply', async () => {
     assert.deepEqual(await chat(messages), { reply: 'Apa khabar?', source: 'ollama' });
 });
 
-test('compatible chat sends its model and optional bearer key', async () => {
-    const chat = createChat(readConfig({
-        AI_PROVIDER: 'openai-compatible', AI_BASE_URL: 'https://example.test/v1/',
-        AI_MODEL: 'my-model', AI_API_KEY: 'test-key',
-    }), {
-        fetcher: async (url, request) => {
-            assert.equal(url, 'https://example.test/v1/chat/completions');
-            assert.equal(request.headers.Authorization, 'Bearer test-key');
-            assert.equal(JSON.parse(request.body).model, 'my-model');
-            return Response.json({ choices: [{ message: { content: 'Hello' } }] });
-        },
-    });
-    assert.deepEqual(await chat(messages), { reply: 'Hello', source: 'openai-compatible' });
-});
-
 test('chat falls back on disabled AI or a provider failure', async () => {
     assert.equal((await createChat(readConfig({}))(messages)).source, 'fallback');
     const chat = createChat(readConfig({ AI_PROVIDER: 'ollama' }), {
@@ -78,9 +67,9 @@ test('chat limits provider replies to the size accepted in conversation history'
     assert.ok(normalizeMessages([...messages, { role: 'assistant', content: reply }, messages[0]]));
 });
 
-async function dispatch(handler, method, url, body = '', contentType = 'application/json') {
+async function dispatch(handler, method, url, body = '', contentType = 'application/json', token) {
     const req = Object.assign(Readable.from([Buffer.from(body)]), {
-        method, url, headers: { 'content-type': contentType },
+        method, url, headers: { 'content-type': contentType, ...(token && { authorization: `Bearer ${token}` }) },
     });
     const headers = {};
     const result = {};
@@ -175,4 +164,46 @@ test('the sprite renderer supports multiple rows, one-shots and a missing-clip f
     assert.equal(element.style.backgroundPosition, '0% 100%');
     nextFrame();
     assert.equal(element.dataset.animation, 'idle');
+});
+
+test('the brain learns only what the admin approves and survives a restart', async () => {
+    const file = join(await mkdtemp(join(tmpdir(), 'brain-')), 'brain.json');
+    const brain = await openBrain(file);
+    let calls = 0;
+    const chat = createChat(readConfig({ AI_PROVIDER: 'ollama' }), {
+        brain,
+        fetcher: async (url, request) => {
+            calls += 1;
+            if (calls === 1) return new Response(null, { status: 503 });
+            assert.match(JSON.parse(request.body).messages[0].content, /Approved|approved/);
+            return Response.json({ message: { content: 'Guna nearest-neighbor.' } });
+        },
+    });
+    const handler = createHandler(chat, { brain, adminToken: 'secret' });
+    const post = (url, body, token) => dispatch(handler, 'POST', url, JSON.stringify(body), 'application/json', token);
+    const question = [{ role: 'user', content: 'Kenapa sprite aku blur bila besarkan?' }];
+
+    // AI down: fallback, and the question waits for the admin.
+    assert.equal(JSON.parse((await post('/api/chat', { messages: question })).body).source, 'fallback');
+    assert.equal((await dispatch(handler, 'GET', '/api/admin/knowledge')).status, 401);
+    assert.equal((await dispatch(handler, 'GET', '/api/admin/knowledge', '', 'application/json', 'wrong')).status, 401);
+    const [suggestion] = JSON.parse((await dispatch(handler, 'GET', '/api/admin/knowledge', '', 'application/json', 'secret')).body).knowledge;
+    assert.equal(suggestion.status, 'suggested');
+    assert.equal((await post('/api/admin/knowledge', { ...suggestion, answer: null, status: 'approved' }, 'secret')).status, 422);
+
+    // Approved: answered from the brain without the AI, even after a restart.
+    const approved = { id: suggestion.id, question: suggestion.question, answer: 'Tukar filter ke nearest-neighbor.', status: 'approved' };
+    assert.equal((await post('/api/admin/knowledge', approved, 'secret')).status, 200);
+    const restarted = createChat(readConfig({}), { brain: await openBrain(file) });
+    const learned = await restarted(question);
+    assert.deepEqual([learned.reply, learned.source], [approved.answer, 'knowledge']);
+
+    // A loosely related question goes to the AI with the approved answer as context; 👍 suggests the reply.
+    const reply = JSON.parse((await post('/api/chat', { messages: [{ role: 'user', content: 'Sprite blur dalam game engine Godot, macam mana nak betulkan setting?' }] })).body);
+    assert.equal(reply.source, 'ollama');
+    assert.equal((await post('/api/rate', { id: reply.id, rating: 2 })).status, 422);
+    assert.equal((await post('/api/rate', { id: 'missing', rating: 1 })).status, 404);
+    assert.equal((await post('/api/rate', { id: reply.id, rating: 1 })).status, 200);
+    const offered = brain.data.knowledge.find((item) => item.answer === 'Guna nearest-neighbor.');
+    assert.equal(offered.status, 'suggested');
 });

@@ -55,3 +55,4 @@ textarea { resize: vertical; }
 @media (max-width: 38rem) {
     main { grid-template-columns: 1fr; }
 }
+.rate { margin-right: .3rem; padding: .1rem .4rem; }

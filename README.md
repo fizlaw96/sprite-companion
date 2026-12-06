@@ -1,6 +1,6 @@
 # Sprite Companion
 
-A reusable animated character with optional chat. The demo includes Mochi, an original pixel sprite with idle, thinking, talking and celebration animations.
+A reusable animated character with a local AI chat that keeps learning. It needs no AI API key: answers come from Ollama on your own machine or server, and from answers you approve. The demo includes Mochi, an original pixel sprite with idle, thinking, talking and celebration animations.
 
 ![Mochi sprite preview showing idle, thinking, talking and celebration](docs/mochi-preview.gif)
 
@@ -27,17 +27,29 @@ cp .env.example .env
 npm start
 ```
 
-Local inference with Ollama has no per-token API charge. The model runs on your hardware after download, so model size, storage, RAM and response time still matter. The project defaults to `qwen3:4b`. To try the lighter `qwen3:1.7b`, pull it, set `AI_MODEL=qwen3:1.7b` in `.env`, and restart. Hosted providers may have separate fees, quotas and data policies. See the [Ollama local FAQ](https://docs.ollama.com/faq) and [Qwen3 model tags](https://ollama.com/library/qwen3).
+Local inference with Ollama has no per-token API charge. The model runs on your hardware after download, so model size, storage, RAM and response time still matter. The project defaults to `qwen3:4b`. To try the lighter `qwen3:1.7b`, pull it, set `AI_MODEL=qwen3:1.7b` in `.env`, and restart. See the [Ollama local FAQ](https://docs.ollama.com/faq) and [Qwen3 model tags](https://ollama.com/library/qwen3).
 
-## Use a different provider
+## Run it on a server with Docker
 
-| Mode | Settings |
-| --- | --- |
-| Local Ollama | `AI_PROVIDER=ollama`, `AI_MODEL=qwen3:4b`. The default base URL is `http://127.0.0.1:11434`. |
-| OpenAI-compatible chat API | `AI_PROVIDER=openai-compatible`, `AI_BASE_URL` including the provider’s API prefix, typically `/v1`, and `AI_MODEL` set to the provider’s model ID. Add `AI_API_KEY` if required. |
-| Animations and fallback chat | `AI_PROVIDER=off` or start without an `.env`. |
+```bash
+cp .env.example .env   # set ADMIN_TOKEN to a long random string
+docker compose up -d
+```
 
-For a service that uses a different protocol, add a provider in [src/chat.js](src/chat.js) and keep the response shape `{ reply, source }`. Keep provider keys in server settings. See the [integration guide](docs/integration.md) for the full API and deployment notes.
+This starts Ollama, downloads the model once and starts the companion at [http://127.0.0.1:3000](http://127.0.0.1:3000). Models and what the companion learns live in Docker volumes (`ollama`, `brain`), so they survive restarts and rebuilds. The port is bound to loopback; put HTTPS and rate limits in front before opening it to the internet.
+
+On a Mac, Docker's Ollama runs on the CPU only. For faster replies, run Ollama natively and set `AI_BASE_URL=http://host.docker.internal:11434` in `.env`.
+
+## How it learns
+
+Nothing reaches visitors until you approve it:
+
+1. Every reply is remembered with an id, and visitors can rate it 👍 or 👎.
+2. A 👍 offers the reply as a suggested answer. A 👎, or a question the AI could not answer, becomes a suggestion for you to write.
+3. Open `/admin.html`, enter `ADMIN_TOKEN`, then edit and **Approve** or **Reject**.
+4. A question close to an approved one is answered straight from the brain, even when Ollama is down. Looser matches are sent to Ollama as context.
+
+Set `AI_PROVIDER=off` to run with the sprite, the learned answers and the fallback only.
 
 ## Use your own character
 
@@ -49,9 +61,9 @@ The same sprite can work across AI providers, and the same chat can work with di
 
 ## Tests
 
-Run `npm test` for the sprite and chat checks. GitHub Actions runs the same checks on Node.js 20 and 22.
+Run `npm test` for the sprite, chat and learning checks. GitHub Actions runs the same checks on Node.js 20 and 22.
 
-Your personal `.env` stays on your machine and is ignored by Git. Commit `.env.example` instead.
+Your personal `.env` and the `data/` folder (what `npm start` learns) stay on your machine and are ignored by Git. Commit `.env.example` instead.
 
 ## License
 

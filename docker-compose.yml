@@ -1,0 +1,32 @@
+# docker compose up -d   → http://127.0.0.1:3000 (admin: /admin.html)
+services:
+  ollama:
+    image: ollama/ollama
+    restart: unless-stopped
+    volumes: [ollama:/root/.ollama]
+
+  # Downloads the model once; the volume keeps it for later starts.
+  ollama-pull:
+    image: ollama/ollama
+    depends_on: [ollama]
+    environment: [OLLAMA_HOST=ollama:11434]
+    entrypoint: ["sh", "-c", "until ollama list >/dev/null 2>&1; do sleep 1; done; ollama pull ${AI_MODEL:-qwen3:4b}"]
+    restart: "no"
+
+  companion:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      ollama-pull: { condition: service_completed_successfully }
+    environment:
+      AI_PROVIDER: ollama
+      AI_MODEL: ${AI_MODEL:-qwen3:4b}
+      AI_BASE_URL: ${AI_BASE_URL:-http://ollama:11434}
+      AI_TIMEOUT_MS: ${AI_TIMEOUT_MS:-120000}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?Set ADMIN_TOKEN in .env}
+    ports: ["127.0.0.1:3000:3000"]
+    volumes: [brain:/app/data]
+
+volumes:
+  ollama:
+  brain:

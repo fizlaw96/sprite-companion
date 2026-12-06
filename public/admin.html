@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Companion brain</title>
+    <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+    <main>
+        <section aria-labelledby="title">
+            <h1 id="title">Companion brain</h1>
+            <p>Suggestions come from 👍, 👎 and questions the AI could not answer. Only approved answers are used.</p>
+            <form id="login">
+                <label for="token">Admin token</label>
+                <input id="token" type="password" required autocomplete="current-password">
+                <button type="submit">Load</button>
+            </form>
+            <p id="status" role="status"></p>
+            <ol id="list"></ol>
+        </section>
+    </main>
+    <script type="module" src="./admin.js"></script>
+</body>
+</html>
